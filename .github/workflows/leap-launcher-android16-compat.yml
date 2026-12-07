@@ -1,0 +1,240 @@
+name: Motorola leap launcher Android 16 and 13+ compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_experimental:
+        description: "Also build the experimental Android 13+ SDK-33 variant"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leap-launcher-android16-compat-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      DUMP_BRANCH: user-16-VVL35HV-53-ST9.1-643c83-release-keys
+      INCLUDE_EXPERIMENTAL: ${{ inputs.include_experimental }}
+      KS_B64: ${{ secrets.KEYSTORE_B64 }}
+      KS_PASS: ${{ secrets.KS_PASS || 'android123' }}
+    steps:
+      - name: Checkout porting repository
+        uses: actions/checkout@v4
+
+      - name: Check Python tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/patch_apk_manifest.py
+          python3 scripts/test_leap_ports.py
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platform-tools" "build-tools;35.0.0"
+          echo "BT=$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_ENV"
+
+      - name: Download only the Android 16 launcher APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://dumps.tadiphone.dev/dumps/motorola/leap/plain"
+          files=(
+            "system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk"
+            "product/app/LauncherConfig/LauncherConfig.apk"
+          )
+          mkdir -p work/reports/source
+          for rel in "${files[@]}"; do
+            destination="work/source/$rel"
+            mkdir -p "$(dirname "$destination")"
+            curl --fail --location --retry 4 --retry-all-errors \
+              --output "$destination" "$base/$rel?h=$DUMP_BRANCH"
+            test -s "$destination"
+            "$BT/aapt" dump badging "$destination" \
+              > "work/reports/source/$(basename "$rel")-badging.txt"
+          done
+          find work/source -type f -name '*.apk' -print0 \
+            | sort -z | xargs -0 sha256sum > work/reports/source/SHA256SUMS.txt
+
+      - name: Prepare launcher signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/signing
+          ok=0
+          if [[ -n "$KS_B64" ]]; then
+            printf '%s' "$KS_B64" | tr -d ' \n\r"\047' > work/signing/ks.b64
+            if base64 -d work/signing/ks.b64 > work/signing/ks.jks 2>/dev/null; then
+              if keytool -list -keystore work/signing/ks.jks -storepass "$KS_PASS" >/dev/null 2>&1; then
+                ok=1
+              fi
+            fi
+          fi
+          if [[ "$ok" == 0 ]]; then
+            echo "::warning::Using a throwaway CI signing key. Later builds may require uninstalling the previous test build first."
+            keytool -genkeypair -keystore work/signing/ks.jks \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" -alias key \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MotoPort CI"
+          fi
+
+      - name: Build the recommended Android 16 launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=work/output/android-16
+          mkdir -p "$out" work/patched/android-16
+
+          build_apk() {
+            local source="$1"
+            local name="$2"
+            unset MIN_SDK_OVERRIDE TARGET_SDK_OVERRIDE
+            python3 scripts/patch_apk_manifest.py \
+              "$source" "work/patched/android-16/$name.apk" "" \
+              > "$out/$name-patch-report.txt"
+            "$BT/zipalign" -f -p 4 \
+              "work/patched/android-16/$name.apk" "work/patched/android-16/$name-aligned.apk"
+            "$BT/apksigner" sign --ks work/signing/ks.jks \
+              --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+              --out "$out/$name.apk" "work/patched/android-16/$name-aligned.apk"
+            "$BT/apksigner" verify --verbose "$out/$name.apk" \
+              > "$out/$name-signature-report.txt"
+            "$BT/aapt" dump badging "$out/$name.apk" > "$out/$name-badging.txt"
+            local minimum
+            minimum=$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" "$out/$name-badging.txt")
+            if [[ -z "$minimum" || "$minimum" -gt 36 ]]; then
+              echo "::error::$name has incompatible minSdk '$minimum' for Android 16."
+              exit 1
+            fi
+          }
+
+          build_apk \
+            work/source/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk \
+            Launcher3QuickStep
+          build_apk \
+            work/source/product/app/LauncherConfig/LauncherConfig.apk \
+            LauncherConfig
+
+          cat > "$out/INSTALL.txt" <<'EOF'
+          Recommended variant for Android 16 (SDK 36) custom AOSP ROMs.
+
+          1. Uninstall only previous Motorola launcher TEST builds that used another CI key.
+          2. Install Launcher3QuickStep.apk and LauncherConfig.apk.
+          3. Select Moto App Launcher in Android's default-home settings.
+
+          Do not install the Android 13+ experimental variant at the same time. Do not remove
+          your existing working home launcher until both APKs install successfully. This is a
+          non-root basic-home port; recents, gestures and Motorola-specific features can be limited.
+          EOF
+          (
+            cd work/output
+            zip -qr leap-launcher-android16.zip android-16
+          )
+
+      - name: Build experimental Android 13+ SDK-33 launcher
+        if: ${{ inputs.include_experimental }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=work/output/android-13-plus-experimental
+          mkdir -p "$out" work/patched/android-13-plus-experimental
+
+          build_apk() {
+            local source="$1"
+            local name="$2"
+            export MIN_SDK_OVERRIDE=33 TARGET_SDK_OVERRIDE=33
+            python3 scripts/patch_apk_manifest.py \
+              "$source" "work/patched/android-13-plus-experimental/$name.apk" "" \
+              > "$out/$name-patch-report.txt"
+            unset MIN_SDK_OVERRIDE TARGET_SDK_OVERRIDE
+            "$BT/zipalign" -f -p 4 \
+              "work/patched/android-13-plus-experimental/$name.apk" \
+              "work/patched/android-13-plus-experimental/$name-aligned.apk"
+            "$BT/apksigner" sign --ks work/signing/ks.jks \
+              --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+              --out "$out/$name.apk" \
+              "work/patched/android-13-plus-experimental/$name-aligned.apk"
+            "$BT/apksigner" verify --verbose "$out/$name.apk" \
+              > "$out/$name-signature-report.txt"
+            "$BT/aapt" dump badging "$out/$name.apk" > "$out/$name-badging.txt"
+            grep -q "^sdkVersion:'33'" "$out/$name-badging.txt"
+            grep -q "^targetSdkVersion:'33'" "$out/$name-badging.txt"
+          }
+
+          build_apk \
+            work/source/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk \
+            Launcher3QuickStep
+          build_apk \
+            work/source/product/app/LauncherConfig/LauncherConfig.apk \
+            LauncherConfig
+
+          cat > "$out/INSTALL.txt" <<'EOF'
+          EXPERIMENTAL Android 13+ (SDK 33) installation-compatibility variant.
+
+          The Android 16 binary has NOT been fully backported to Android 13. Its minSdkVersion
+          and targetSdkVersion are patched to 33 so Android 13+ can attempt installation. Newer
+          Android APIs/resources may still fail at runtime. Use the Android 16 variant on SDK 36.
+
+          1. Keep another working launcher installed and make a backup.
+          2. Uninstall only previous Motorola launcher TEST builds that used another CI key.
+          3. Install Launcher3QuickStep.apk and LauncherConfig.apk.
+          4. Select Moto App Launcher as the default home app and test immediately.
+
+          If it crashes, collect logcat; a genuine backport requires source or DEX-level changes.
+          Do not install this variant together with the Android 16 variant.
+          EOF
+          (
+            cd work/output
+            zip -qr leap-launcher-android13-plus-experimental.zip android-13-plus-experimental
+          )
+
+      - name: Verify outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -tq work/output/leap-launcher-android16.zip
+          if [[ "$INCLUDE_EXPERIMENTAL" == "true" ]]; then
+            unzip -tq work/output/leap-launcher-android13-plus-experimental.zip
+          fi
+          (
+            cd work/output
+            find . -maxdepth 1 -type f -name '*.zip' -print0 \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          )
+          find work/output -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
+
+      - name: Upload launcher compatibility packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: motorola-leap-launcher-android16-and-13-plus
+          path: work/output/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload source reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motorola-leap-launcher-source-reports-${{ github.run_number }}
+          path: work/reports/
+          if-no-files-found: warn
+          retention-days: 14

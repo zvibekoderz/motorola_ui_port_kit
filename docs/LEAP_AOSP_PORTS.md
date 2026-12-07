@@ -136,6 +136,24 @@ are configured. Otherwise it creates a throwaway CI key. With a throwaway key, a
 build may need the old test launcher uninstalled before installation. Never upload a
 private keystore as a build artifact.
 
+## Android 16 and experimental Android 13+ launcher builds
+
+Use **Actions → Motorola leap launcher Android 16 and 13+ compatibility → Run workflow**
+when the Android 17 launcher reports that it cannot be installed. This separate workflow
+uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces:
+
+- **`leap-launcher-android16.zip`**: recommended for Android 16/SDK 36. Both APKs are
+  checked to ensure their declared minimum SDK does not exceed 36.
+- **`leap-launcher-android13-plus-experimental.zip`**: patches both APKs to
+  `minSdkVersion 33` and `targetSdkVersion 33`, then verifies those values with `aapt`.
+
+The SDK-33 package is an **installation-compatibility experiment, not a complete Android
+13 backport**. Changing the manifest cannot remove Android 14–16 API calls or framework
+resource references. It may install and then crash on Android 13–15. Use the Android 16
+variant on Android 16, install only one variant at a time, and keep another working home
+launcher available. If the experimental variant starts but crashes, collect logcat so the
+actual failing API can be addressed rather than hiding the incompatibility.
+
 ## Updating the source or port contents
 
 - Change `dump_branch` when manually running the workflow to use another `leap` build.

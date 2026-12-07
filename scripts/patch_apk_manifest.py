@@ -3,6 +3,8 @@
 
 usage: patch_apk.py in.apk out.apk [new_package]
 env:   KEEP_EXTRA=comma,separated,permissions
+       MIN_SDK_OVERRIDE=33 (experimental; does not backport newer APIs)
+       TARGET_SDK_OVERRIDE=33
 """
 import os, re, struct, sys, zipfile
 
@@ -16,7 +18,23 @@ RES_XML_START_ELEMENT = 0x0102
 RES_XML_END_ELEMENT = 0x0103
 RES_XML_RESOURCE_MAP = 0x0180
 TYPE_STRING = 0x03
+TYPE_INT_DEC = 0x10
+TYPE_INT_HEX = 0x11
 TYPE_BOOL = 0x12
+
+
+def sdk_override(name):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    value = int(raw, 10)
+    if value < 1 or value > 1000:
+        raise ValueError(f"{name} must be a positive Android SDK integer")
+    return value
+
+
+MIN_SDK_OVERRIDE = sdk_override("MIN_SDK_OVERRIDE")
+TARGET_SDK_OVERRIDE = sdk_override("TARGET_SDK_OVERRIDE")
 
 KEEP = {
     "INTERNET", "VIBRATE", "EXPAND_STATUS_BAR", "QUERY_ALL_PACKAGES",
@@ -139,6 +157,7 @@ def patch_manifest(b, new_pkg=""):
                 if S(U32.unpack_from(body, ao + 4)[0]) == "package":
                     pkg = S(U32.unpack_from(body, ao + 8)[0])
     removed, notes = [], []
+    sdk_attributes_seen = set()
     new_pkg_idx = None
     if new_pkg and pkg and new_pkg != pkg:
         strings.append(new_pkg)
@@ -182,6 +201,26 @@ def patch_manifest(b, new_pkg=""):
                 continue
             keep_attrs.append(a)
         attrs = keep_attrs
+
+        # Optional install-compatibility experiment. This cannot backport DEX/API calls.
+        if ename == "uses-sdk":
+            for a in attrs:
+                name = aname(a)
+                replacement = None
+                if name == "minSdkVersion" and MIN_SDK_OVERRIDE is not None:
+                    replacement = MIN_SDK_OVERRIDE
+                elif name == "targetSdkVersion" and TARGET_SDK_OVERRIDE is not None:
+                    replacement = TARGET_SDK_OVERRIDE
+                if replacement is None:
+                    continue
+                if a[15] not in (TYPE_INT_DEC, TYPE_INT_HEX):
+                    raise ValueError(f"{name} is not an integer attribute; refusing unsafe SDK patch")
+                previous = U32.unpack_from(a, 16)[0]
+                U32.pack_into(a, 8, NONE)
+                U32.pack_into(a, 16, replacement)
+                sdk_attributes_seen.add(name)
+                notes.append(f"{name}: {previous} -> {replacement} (experimental override)")
+                changed = True
 
         # uses-library -> required=false
         if ename == "uses-library":
@@ -228,6 +267,11 @@ def patch_manifest(b, new_pkg=""):
             body = bytes(head) + b"".join(bytes(a) for a in attrs)
         out.append((ct, body))
         i += 1
+
+    if MIN_SDK_OVERRIDE is not None and "minSdkVersion" not in sdk_attributes_seen:
+        raise ValueError("MIN_SDK_OVERRIDE requested but uses-sdk minSdkVersion was not found")
+    if TARGET_SDK_OVERRIDE is not None and "targetSdkVersion" not in sdk_attributes_seen:
+        raise ValueError("TARGET_SDK_OVERRIDE requested but uses-sdk targetSdkVersion was not found")
 
     pool = build_pool(strings)
     rm = b""
