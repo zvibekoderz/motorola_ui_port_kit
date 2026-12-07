@@ -92,6 +92,7 @@ jobs:
           fi
           if [[ "$ok" == 0 ]]; then
             echo "::warning::Using a throwaway CI signing key. Later builds may require uninstalling the previous test build first."
+            rm -f work/signing/ks.jks
             keytool -genkeypair -keystore work/signing/ks.jks \
               -storepass "$KS_PASS" -keypass "$KS_PASS" -alias key \
               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MotoPort CI"
