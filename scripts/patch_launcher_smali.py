@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disable unavailable ApplicationInfo back-callback APIs in decoded Launcher3 smali."""
+"""Patch unavailable framework APIs in decoded Launcher3 compatibility classes."""
 
 from __future__ import annotations
 
@@ -8,10 +8,16 @@ import json
 import re
 from pathlib import Path
 
-RELATIVE_CLASS = "com/android/launcher3/compat/ApplicationInfoCompat.smali"
+BACK_RELATIVE_CLASS = "com/android/launcher3/compat/ApplicationInfoCompat.smali"
+WINDOW_RELATIVE_CLASS = "com/android/launcher3/compat/WindowManagerCompat.smali"
+# Kept as an alias for callers/tests from the initial back-callback fix.
+RELATIVE_CLASS = BACK_RELATIVE_CLASS
 FRAMEWORK_REFERENCES = (
     "Landroid/content/pm/ApplicationInfo;->setEnableOnBackInvokedCallback(Z)V",
     "Landroid/content/pm/ApplicationInfo;->isOnBackInvokedCallbackEnabled()Z",
+    "Landroid/view/WindowManager;->getPossibleMaximumWindowMetrics(I)Ljava/util/Set;",
+    "Landroid/view/WindowManager;->registerGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
+    "Landroid/view/WindowManager;->unregisterGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
 )
 
 
@@ -29,13 +35,17 @@ def replace_method(source: str, signature: str, body: str) -> str:
     return updated
 
 
-def patch_tree(decoded: Path) -> list[str]:
-    candidates = sorted(decoded.glob(f"smali*/{RELATIVE_CLASS}"))
+def find_one(decoded: Path, relative_class: str) -> Path:
+    candidates = sorted(decoded.glob(f"smali*/{relative_class}"))
     if len(candidates) != 1:
         raise RuntimeError(
-            f"Expected one {RELATIVE_CLASS} below decoded smali directories; found {len(candidates)}"
+            f"Expected one {relative_class} below decoded smali directories; found {len(candidates)}"
         )
-    smali_file = candidates[0]
+    return candidates[0]
+
+
+def patch_back_callbacks(decoded: Path) -> list[str]:
+    smali_file = find_one(decoded, BACK_RELATIVE_CLASS)
     source = smali_file.read_text(encoding="utf-8")
     patched = replace_method(
         source,
@@ -54,7 +64,50 @@ def patch_tree(decoded: Path) -> list[str]:
         "    return v0",
     )
     smali_file.write_text(patched, encoding="utf-8")
+    return [
+        "ApplicationInfoCompat.setEnableOnBackInvokedCallback: no-op",
+        "ApplicationInfoCompat.isOnBackInvokedCallbackEnabled: return false",
+    ]
 
+
+def patch_window_manager(decoded: Path) -> list[str]:
+    smali_file = find_one(decoded, WINDOW_RELATIVE_CLASS)
+    source = smali_file.read_text(encoding="utf-8")
+    patched = replace_method(
+        source,
+        "getPossibleMaximumWindowMetrics(Landroid/view/WindowManager;I)Ljava/util/Set;",
+        "    .locals 1\n\n"
+        "    # Fall back to the API-30 maximum metrics on frameworks without the newer API.\n"
+        "    invoke-interface {p0}, Landroid/view/WindowManager;->getMaximumWindowMetrics()Landroid/view/WindowMetrics;\n\n"
+        "    move-result-object v0\n\n"
+        "    invoke-static {v0}, Ljava/util/Collections;->singleton(Ljava/lang/Object;)Ljava/util/Set;\n\n"
+        "    move-result-object v0\n\n"
+        "    return-object v0",
+    )
+    patched = replace_method(
+        patched,
+        "registerGlobalFreeformListener(Landroid/view/WindowManager;Landroid/app/GlobalFreeformChangeListener;)V",
+        "    .locals 0\n\n"
+        "    # Global freeform is optional on the ported launcher.\n"
+        "    return-void",
+    )
+    patched = replace_method(
+        patched,
+        "unregisterGlobalFreeformListener(Landroid/view/WindowManager;Landroid/app/GlobalFreeformChangeListener;)V",
+        "    .locals 0\n\n"
+        "    # Matching no-op for ROMs without global-freeform framework APIs.\n"
+        "    return-void",
+    )
+    smali_file.write_text(patched, encoding="utf-8")
+    return [
+        "WindowManagerCompat.getPossibleMaximumWindowMetrics: singleton(getMaximumWindowMetrics)",
+        "WindowManagerCompat.registerGlobalFreeformListener: no-op",
+        "WindowManagerCompat.unregisterGlobalFreeformListener: no-op",
+    ]
+
+
+def patch_tree(decoded: Path) -> list[str]:
+    changes = patch_back_callbacks(decoded) + patch_window_manager(decoded)
     remaining = []
     for path in decoded.glob("smali*/**/*.smali"):
         text = path.read_text(encoding="utf-8")
@@ -63,15 +116,12 @@ def patch_tree(decoded: Path) -> list[str]:
                 remaining.append(f"{path.relative_to(decoded)}: {reference}")
     if remaining:
         raise RuntimeError("Unsupported framework references remain: " + "; ".join(remaining))
-    return [
-        "ApplicationInfoCompat.setEnableOnBackInvokedCallback: no-op",
-        "ApplicationInfoCompat.isOnBackInvokedCallbackEnabled: return false",
-    ]
+    return changes
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("decoded", type=Path, help="APKTool output directory containing smali/")
+    parser.add_argument("decoded", type=Path, help="Directory containing baksmali's smali/ output")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     changes = patch_tree(args.decoded)

@@ -150,8 +150,12 @@ uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces:
 Both variants also patch only `classes.dex` to neutralize
 `ApplicationInfoCompat.setEnableOnBackInvokedCallback` and return `false` from its matching
 getter. This addresses the reported `NoSuchMethodError` without rebuilding or changing
-`classes2.dex`, resources or other APK entries. It disables that back-animation compatibility
-path but cannot prove that every other launcher feature will work on every framework.
+`classes2.dex`, resources or other APK entries. It also replaces the newer
+`WindowManager.getPossibleMaximumWindowMetrics()` call with a singleton set containing the
+API-30 `getMaximumWindowMetrics()` result and disables unsupported global-freeform listeners.
+These changes address the two reported startup crashes while disabling only those optional
+back-animation/freeform enhancements; they cannot prove that every other launcher feature
+will work on every framework.
 
 The SDK-33 package is an **installation-compatibility experiment, not a complete Android
 13 backport**. Changing the manifest cannot remove Android 14–16 API calls or framework

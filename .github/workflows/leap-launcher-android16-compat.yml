@@ -173,8 +173,9 @@ jobs:
           Do not install the Android 13+ experimental variant at the same time. Do not remove
           your existing working home launcher until both APKs install successfully. This is a
           non-root basic-home port; recents, gestures and Motorola-specific features can be limited.
-          ApplicationInfo back-callback calls are neutralized in classes.dex to prevent the
-          reported NoSuchMethodError. Other Android-version incompatibilities may still remain.
+          ApplicationInfo back-callback calls are neutralized in classes.dex, and the newer
+          possible-window-metrics call uses the API-30 maximum-window-metrics fallback.
+          Global-freeform listeners are disabled. Other incompatibilities may still remain.
           EOF
           (
             cd work/output
@@ -240,7 +241,8 @@ jobs:
           4. Select Moto App Launcher as the default home app and test immediately.
 
           If it crashes, collect logcat; a genuine backport requires source or DEX-level changes.
-          The reported ApplicationInfo back-callback methods are already neutralized in classes.dex.
+          ApplicationInfo back-callback methods are neutralized, window metrics uses the API-30
+          fallback, and global-freeform listeners are disabled in classes.dex.
           Do not install this variant together with the Android 16 variant.
           EOF
           (
