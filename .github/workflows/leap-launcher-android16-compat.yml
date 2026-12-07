@@ -175,6 +175,7 @@ jobs:
           non-root basic-home port; recents, gestures and Motorola-specific features can be limited.
           ApplicationInfo back-callback calls are neutralized in classes.dex, and the newer
           possible-window-metrics call uses the API-30 maximum-window-metrics fallback.
+          DisplayCutout rotation returns the original cutout, including the taskbar call path.
           Global-freeform listeners are disabled. Other incompatibilities may still remain.
           EOF
           (
@@ -242,7 +243,8 @@ jobs:
 
           If it crashes, collect logcat; a genuine backport requires source or DEX-level changes.
           ApplicationInfo back-callback methods are neutralized, window metrics uses the API-30
-          fallback, and global-freeform listeners are disabled in classes.dex.
+          fallback, DisplayCutout rotation returns the original cutout, and global-freeform
+          listeners are disabled in classes.dex.
           Do not install this variant together with the Android 16 variant.
           EOF
           (

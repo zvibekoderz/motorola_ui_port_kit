@@ -10,12 +10,14 @@ from pathlib import Path
 
 BACK_RELATIVE_CLASS = "com/android/launcher3/compat/ApplicationInfoCompat.smali"
 WINDOW_RELATIVE_CLASS = "com/android/launcher3/compat/WindowManagerCompat.smali"
+CUTOUT_RELATIVE_CLASS = "com/android/launcher3/compat/DisplayCutoutCompat.smali"
 # Kept as an alias for callers/tests from the initial back-callback fix.
 RELATIVE_CLASS = BACK_RELATIVE_CLASS
 FRAMEWORK_REFERENCES = (
     "Landroid/content/pm/ApplicationInfo;->setEnableOnBackInvokedCallback(Z)V",
     "Landroid/content/pm/ApplicationInfo;->isOnBackInvokedCallbackEnabled()Z",
     "Landroid/view/WindowManager;->getPossibleMaximumWindowMetrics(I)Ljava/util/Set;",
+    "Landroid/view/DisplayCutout;->getRotated(IIII)Landroid/view/DisplayCutout;",
     "Landroid/view/WindowManager;->registerGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
     "Landroid/view/WindowManager;->unregisterGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
 )
@@ -106,8 +108,42 @@ def patch_window_manager(decoded: Path) -> list[str]:
     ]
 
 
+def patch_display_cutout(decoded: Path) -> list[str]:
+    smali_file = find_one(decoded, CUTOUT_RELATIVE_CLASS)
+    source = smali_file.read_text(encoding="utf-8")
+    patched = replace_method(
+        source,
+        "getRotated(Landroid/view/DisplayCutout;IIII)Landroid/view/DisplayCutout;",
+        "    .locals 0\n\n"
+        "    # Preserve the original cutout when the newer rotation API is unavailable.\n"
+        "    return-object p0",
+    )
+    smali_file.write_text(patched, encoding="utf-8")
+
+    # Some taskbar code bypasses DisplayCutoutCompat and calls the framework directly.
+    direct_call = re.compile(
+        r"invoke-virtual\s+(\{[^}]+\}),\s*"
+        r"Landroid/view/DisplayCutout;->getRotated\(IIII\)Landroid/view/DisplayCutout;"
+    )
+    rerouted = 0
+    for path in decoded.glob("smali*/**/*.smali"):
+        text = path.read_text(encoding="utf-8")
+        updated, count = direct_call.subn(
+            r"invoke-static \1, Lcom/android/launcher3/compat/DisplayCutoutCompat;"
+            r"->getRotated(Landroid/view/DisplayCutout;IIII)Landroid/view/DisplayCutout;",
+            text,
+        )
+        if count:
+            path.write_text(updated, encoding="utf-8")
+            rerouted += count
+    return [
+        "DisplayCutoutCompat.getRotated: return original DisplayCutout",
+        f"Rerouted {rerouted} direct DisplayCutout.getRotated call(s) through compatibility helper",
+    ]
+
+
 def patch_tree(decoded: Path) -> list[str]:
-    changes = patch_back_callbacks(decoded) + patch_window_manager(decoded)
+    changes = patch_back_callbacks(decoded) + patch_window_manager(decoded) + patch_display_cutout(decoded)
     remaining = []
     for path in decoded.glob("smali*/**/*.smali"):
         text = path.read_text(encoding="utf-8")
