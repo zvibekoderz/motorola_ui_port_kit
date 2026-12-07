@@ -63,6 +63,12 @@ jobs:
           python3 -m py_compile scripts/build_leap_ports.py scripts/patch_apk_manifest.py
           python3 scripts/test_leap_ports.py
 
+      - name: Set up Java 17 for Android SDK tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install Android analysis and signing tools
         uses: android-actions/setup-android@v3
 
