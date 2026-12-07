@@ -1,5 +1,13 @@
 # Motorola Android 17 UI Port Kit — OnePlus 9R / Infinity-X
 
+## Ready-to-run remote `leap` workflow
+
+**Actions → Motorola leap AOSP UI ports → Run workflow** now builds selective UI ports directly from the online Motorola `leap` dump without cloning or committing the firmware. It produces static resources and a media module, with optional live-wallpaper and non-root launcher packages.
+
+See **[docs/LEAP_AOSP_PORTS.md](docs/LEAP_AOSP_PORTS.md)** for outputs, installation, compatibility and recovery instructions. Build-time validation is provided; runtime testing on the target ROM is still required.
+
+## Original extracted-dump inventory workflow
+
 This starter project inventories an **already extracted** Motorola Android dump and optionally packages explicitly approved APKs into a test-only Magisk/KernelSU-style overlay.
 
 Target: Infinity-X Android 17, OnePlus 9R (`lemonades`, SM8250).

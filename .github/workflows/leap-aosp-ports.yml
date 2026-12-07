@@ -1,0 +1,275 @@
+name: Motorola leap AOSP UI ports
+
+on:
+  workflow_dispatch:
+    inputs:
+      dump_branch:
+        description: "Motorola leap dump branch (not a Git clone)"
+        required: true
+        default: "user-17-VVL35HV-18-7-1-ST10.3.1-36ffd6-release-keys"
+        type: string
+      target_sdk:
+        description: "Target AOSP Android SDK (35=15, 36=16, 37=17)"
+        required: true
+        default: "37"
+        type: choice
+        options:
+          - "37"
+          - "36"
+          - "35"
+      include_live_wallpapers:
+        description: "Build the live-wallpaper Magisk/KernelSU module"
+        required: true
+        default: true
+        type: boolean
+      include_cover_wallpapers:
+        description: "Also include experimental Razr cover-screen wallpapers"
+        required: true
+        default: false
+        type: boolean
+      include_launcher:
+        description: "Build experimental non-root launcher APKs (patched and test-signed)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leap-aosp-ports-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      DUMP_BRANCH: ${{ inputs.dump_branch }}
+      TARGET_SDK: ${{ inputs.target_sdk }}
+      INCLUDE_LIVE_WALLPAPERS: ${{ inputs.include_live_wallpapers }}
+      INCLUDE_COVER_WALLPAPERS: ${{ inputs.include_cover_wallpapers }}
+      INCLUDE_LAUNCHER: ${{ inputs.include_launcher }}
+      KS_B64: ${{ secrets.KEYSTORE_B64 }}
+      KS_PASS: ${{ secrets.KS_PASS || 'android123' }}
+    steps:
+      - name: Checkout porting repository
+        uses: actions/checkout@v4
+
+      - name: Run builder unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/build_leap_ports.py scripts/patch_apk_manifest.py
+          python3 scripts/test_leap_ports.py
+
+      - name: Install Android analysis and signing tools
+        uses: android-actions/setup-android@v3
+
+      - name: Select Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platform-tools" "build-tools;35.0.0"
+          BT="${ANDROID_HOME}/build-tools/35.0.0"
+          test -x "$BT/aapt"
+          test -x "$BT/apksigner"
+          test -x "$BT/zipalign"
+          echo "BT=$BT" >> "$GITHUB_ENV"
+
+      - name: Selectively fetch and build resource ports
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --branch "$DUMP_BRANCH"
+            --config port_config/leap_port.json
+            --work work/leap
+            --out work/output
+            --run-number "$GITHUB_RUN_NUMBER"
+          )
+          if [[ "$INCLUDE_LIVE_WALLPAPERS" == "true" ]]; then
+            args+=(--live-wallpapers)
+          fi
+          if [[ "$INCLUDE_COVER_WALLPAPERS" == "true" ]]; then
+            args+=(--cover-wallpapers)
+          fi
+          if [[ "$INCLUDE_LAUNCHER" == "true" ]]; then
+            args+=(--launcher-source)
+          fi
+          python3 scripts/build_leap_ports.py "${args[@]}"
+
+      - name: Build optional non-root launcher APKs
+        if: ${{ inputs.include_launcher }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/launcher work/output/leap-launcher-nonroot
+          ok=0
+          if [[ -n "$KS_B64" ]]; then
+            printf '%s' "$KS_B64" | tr -d ' \n\r"\047' > work/launcher/ks.b64
+            if base64 -d work/launcher/ks.b64 > work/launcher/ks.jks 2>/dev/null; then
+              if keytool -list -keystore work/launcher/ks.jks -storepass "$KS_PASS" >/dev/null 2>&1; then
+                ok=1
+                echo "Using the repository signing key from secrets."
+              else
+                echo "::warning::KEYSTORE_B64 decoded, but KS_PASS did not unlock it; using a throwaway key."
+              fi
+            else
+              echo "::warning::KEYSTORE_B64 is not valid base64; using a throwaway key."
+            fi
+          else
+            echo "::warning::No KEYSTORE_B64 secret; launcher APKs will use a throwaway key. Uninstall before installing a later build with a different key."
+          fi
+          if [[ "$ok" == 0 ]]; then
+            rm -f work/launcher/ks.jks
+            keytool -genkeypair -keystore work/launcher/ks.jks \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" -alias key \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MotoPort CI"
+          fi
+
+          build_apk() {
+            local source="$1"
+            local name="$2"
+            python3 scripts/patch_apk_manifest.py \
+              "$source" "work/launcher/$name-patched.apk" "" \
+              > "work/output/leap-launcher-nonroot/$name-patch-report.txt"
+            "$BT/zipalign" -f -p 4 \
+              "work/launcher/$name-patched.apk" "work/launcher/$name-aligned.apk"
+            "$BT/apksigner" sign --ks work/launcher/ks.jks \
+              --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+              --out "work/output/leap-launcher-nonroot/$name.apk" \
+              "work/launcher/$name-aligned.apk"
+            "$BT/apksigner" verify --verbose \
+              "work/output/leap-launcher-nonroot/$name.apk" \
+              > "work/output/leap-launcher-nonroot/$name-signature-report.txt"
+          }
+
+          build_apk \
+            work/leap/source/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk \
+            Launcher3QuickStep
+          build_apk \
+            work/leap/source/product/app/LauncherConfig/LauncherConfig.apk \
+            LauncherConfig
+
+          cat > work/output/leap-launcher-nonroot/INSTALL.txt <<'EOF'
+          Experimental Motorola leap launcher for custom AOSP ROMs.
+
+          1. Install Launcher3QuickStep.apk and LauncherConfig.apk.
+          2. Open Android Settings and select the Motorola launcher as the default home app.
+          3. If installation fails, check the SDK level and uninstall any conflicting test build.
+
+          These APKs have a compatibility-patched binary manifest and are re-signed. Privileged
+          permissions are removed and optional libraries are marked non-required. This provides
+          only a non-root/basic-home candidate; QuickStep recents, gesture navigation and every
+          Motorola feature are not guaranteed. Do not install over a Motorola platform-signed
+          system launcher. With a throwaway CI key, later builds may require uninstalling first.
+          EOF
+          (
+            cd work/output
+            zip -qr leap-launcher-nonroot.zip leap-launcher-nonroot
+          )
+
+      - name: Inventory selected APKs and inspect manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/reports
+          if find work/leap/source -type f -name '*.apk' -print -quit | grep -q .; then
+            python3 scripts/inventory.py \
+              --source work/leap/source \
+              --out work/reports/source-apks \
+              --aapt "$BT/aapt"
+          else
+            echo "No APK components selected; static resources only." > work/reports/no-apks.txt
+          fi
+          if [[ "$INCLUDE_LAUNCHER" == "true" ]]; then
+            python3 scripts/inventory.py \
+              --source work/output/leap-launcher-nonroot \
+              --out work/reports/patched-launcher \
+              --aapt "$BT/aapt"
+          fi
+
+      - name: Enforce target SDK compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+
+          target = int(os.environ["TARGET_SDK"])
+          failures = []
+          for report in Path("work/reports").glob("**/apk-inventory.csv"):
+              with report.open(newline="", encoding="utf-8") as stream:
+                  for row in csv.DictReader(stream):
+                      minimum = int(row["min_sdk"] or 1)
+                      if minimum > target:
+                          failures.append(
+                              f"{row['relative_path']}: minSdk {minimum} > target SDK {target} ({report})"
+                          )
+          if failures:
+              raise SystemExit("Incompatible APKs:\n" + "\n".join(failures))
+          print(f"All selected APK manifests permit installation on SDK {target}.")
+          PY
+
+      - name: Verify archives and write checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f work/output/leap-static-resources.zip
+          test -f work/output/leap-aosp-media-magisk.zip
+          if [[ "$INCLUDE_LIVE_WALLPAPERS" == "true" ]]; then
+            test -f work/output/leap-live-wallpapers-magisk.zip
+          fi
+          if [[ "$INCLUDE_LAUNCHER" == "true" ]]; then
+            test -f work/output/leap-launcher-nonroot.zip
+          fi
+          while IFS= read -r -d '' archive; do
+            unzip -tq "$archive"
+          done < <(find work/output -maxdepth 1 -type f -name '*.zip' -print0)
+          (
+            cd work/output
+            find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.json' \) -print0 \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          )
+
+      - name: Write workflow summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "Motorola leap AOSP port build"
+            echo
+            echo "- Source branch: \`$DUMP_BRANCH\`"
+            echo "- Target SDK: \`$TARGET_SDK\`"
+            echo "- Firmware cloned: **no** (selective HTTP downloads only)"
+            echo "- Live wallpapers: \`$INCLUDE_LIVE_WALLPAPERS\`"
+            echo "- Launcher candidate: \`$INCLUDE_LAUNCHER\`"
+            echo "- Runtime device tested: **no**"
+            echo
+            echo "Start with leap-static-resources.zip. Test modules only after a backup."
+            echo
+            find work/output -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload port packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: motorola-leap-aosp-ports-sdk${{ inputs.target_sdk }}
+          path: work/output/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload analysis reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motorola-leap-port-reports-${{ github.run_number }}
+          path: |
+            work/reports/
+            work/leap/source-hashes.json
+            work/leap/all_files.txt
+          if-no-files-found: warn
+          retention-days: 14

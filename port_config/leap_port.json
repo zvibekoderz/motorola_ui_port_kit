@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "resource_prefixes": [
+    "product/fonts/",
+    "product/media/audio/alarms/",
+    "product/media/audio/notifications/",
+    "product/media/audio/ringtones/",
+    "product/media/audio/ui/",
+    "product/wallpaper/image/"
+  ],
+  "resource_files": [
+    "product/media/bootanimation.zip",
+    "product/media/clibootanimation.zip",
+    "product/media/readyforbootanimation.zip",
+    "product/media/wallpapers/default_moto_sec_wallpaper.jpg",
+    "product/media/wallpapers/default_moto_wallpaper.jpg"
+  ],
+  "media_module_prefixes": [
+    "product/media/audio/alarms/",
+    "product/media/audio/notifications/",
+    "product/media/audio/ringtones/"
+  ],
+  "media_module_files": [
+    "product/media/bootanimation.zip"
+  ],
+  "live_wallpaper_common": [
+    "system/system/etc/permissions/com.motorola.motosignature.xml",
+    "system/system/etc/permissions/moto-core_services.xml",
+    "system/system/framework/com.motorola.motosignature.jar",
+    "system/system/framework/moto-core_services.jar",
+    "system_ext/etc/permissions/feature-com.motorola.motolivewallpaper3.xml",
+    "system_ext/etc/permissions/privapp-permissions-com.motorola.livewallpaper.xml",
+    "system_ext/etc/sysconfig/hiddenapi-whitelist-com.motorola.livewallpaper.xml",
+    "system_ext/priv-app/MotoLiveWallpaper3/MotoLiveWallpaper3.apk"
+  ],
+  "live_wallpaper_phone": [
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.curious_jellyfish.xml",
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.delightful_pufferfish.xml",
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.drifting_turtle.xml",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-curious_jellyfish/MotoLiveWallpaper3Prebuilt-curious_jellyfish.apk",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-delightful_pufferfish/MotoLiveWallpaper3Prebuilt-delightful_pufferfish.apk",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-drifting_turtle/MotoLiveWallpaper3Prebuilt-drifting_turtle.apk"
+  ],
+  "live_wallpaper_cover": [
+    "product/etc/permissions/com.motorola.supports_cli_wallpaper.xml",
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.blue_ryhme_cli.xml",
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.green_light_cli.xml",
+    "product/etc/permissions/feature-com.motorola.motolivewallpaper3.support.pure_blush_cli.xml",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-blue_ryhme_cli/MotoLiveWallpaper3Prebuilt-blue_ryhme_cli.apk",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-green_light_cli/MotoLiveWallpaper3Prebuilt-green_light_cli.apk",
+    "product/priv-app/MotoLiveWallpaper3Prebuilt-pure_blush_cli/MotoLiveWallpaper3Prebuilt-pure_blush_cli.apk"
+  ],
+  "launcher": [
+    "product/app/LauncherConfig/LauncherConfig.apk",
+    "system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk"
+  ]
+}
