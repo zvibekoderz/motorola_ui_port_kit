@@ -8,11 +8,13 @@ from pathlib import Path
 from build_leap_ports import (
     build_module,
     customize_script,
+    make_aosp_bootanimation,
     module_destination,
     module_prop,
     raw_resource_destination,
     safe_rel,
     select_paths,
+    validate_download,
 )
 
 
@@ -67,6 +69,32 @@ class LeapPortTests(unittest.TestCase):
         self.assertFalse(any("_cli" in path for path in groups["live_wallpapers"]))
         self.assertNotIn("product/priv-app/DoNotInclude/DoNotInclude.apk", sum(groups.values(), []))
         self.assertEqual(len(groups["launcher"]), 2)
+
+    def test_motorola_video_bootanimation_gets_aosp_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "bootanimation.zip"
+            png = (
+                b"\x89PNG\r\n\x1a\n"
+                + b"\x00\x00\x00\rIHDR"
+                + (1224).to_bytes(4, "big")
+                + (2992).to_bytes(4, "big")
+                + b"test"
+            )
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("videodesc.txt", "1 0\n0 1\n")
+                archive.writestr("01_moto.mp4", b"video")
+                archive.writestr("sol.png", png)
+            validate_download("product/media/bootanimation.zip", source)
+            output = root / "aosp.zip"
+            make_aosp_bootanimation(source, output)
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(
+                    archive.read("desc.txt"),
+                    b"1224 2992 1\np 0 0 part0\n",
+                )
+                self.assertEqual(archive.read("part0/sol.png"), png)
+                self.assertFalse(any(name.endswith(".mp4") for name in archive.namelist()))
 
     def test_module_zip_has_expected_layout(self):
         with tempfile.TemporaryDirectory() as temporary:

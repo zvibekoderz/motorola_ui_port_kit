@@ -191,8 +191,17 @@ def validate_download(relative_path: str, path: Path) -> None:
         ElementTree.parse(path)
     elif path.name.endswith("bootanimation.zip"):
         with zipfile.ZipFile(path) as archive:
-            if "desc.txt" not in archive.namelist():
-                raise RuntimeError(f"Boot animation has no desc.txt: {relative_path}")
+            names = set(archive.namelist())
+            standard = "desc.txt" in names
+            motorola_video = (
+                "videodesc.txt" in names
+                and "sol.png" in names
+                and any(name.endswith(".mp4") for name in names)
+            )
+            if not standard and not motorola_video:
+                raise RuntimeError(
+                    f"Boot animation has neither AOSP desc.txt nor Motorola video metadata: {relative_path}"
+                )
     elif suffix == ".jpg":
         if path.read_bytes()[:2] != b"\xff\xd8":
             raise RuntimeError(f"Invalid JPEG: {relative_path}")
@@ -250,6 +259,28 @@ ui_print "Reboot after installation. Remove the module to revert all changes."
 """
 
 
+def make_aosp_bootanimation(source_zip: Path, destination_zip: Path) -> None:
+    """Keep standard animations intact; convert Motorola video archives to a static AOSP one."""
+    with zipfile.ZipFile(source_zip) as source_archive:
+        names = set(source_archive.namelist())
+        if "desc.txt" in names:
+            shutil.copy2(source_zip, destination_zip)
+            return
+        if "videodesc.txt" not in names or "sol.png" not in names:
+            raise RuntimeError(f"Unsupported Motorola video boot animation: {source_zip}")
+        image = source_archive.read("sol.png")
+    if image[:8] != b"\x89PNG\r\n\x1a\n" or len(image) < 24:
+        raise RuntimeError("Motorola boot-animation sol.png is not a valid PNG")
+    width = int.from_bytes(image[16:20], "big")
+    height = int.from_bytes(image[20:24], "big")
+    if not width or not height:
+        raise RuntimeError("Motorola boot-animation PNG has invalid dimensions")
+    destination_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destination_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+        output.writestr("desc.txt", f"{width} {height} 1\np 0 0 part0\n")
+        output.writestr("part0/sol.png", image)
+
+
 def build_module(
     module_root: Path,
     files: list[str],
@@ -258,6 +289,7 @@ def build_module(
     properties: str,
     customize: str,
     readme: str,
+    convert_video_bootanimation: bool = False,
 ) -> None:
     if module_root.exists():
         shutil.rmtree(module_root)
@@ -265,7 +297,11 @@ def build_module(
     for rel in files:
         target = module_root / module_destination(rel)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source.joinpath(*PurePosixPath(rel).parts), target)
+        source_file = source.joinpath(*PurePosixPath(rel).parts)
+        if convert_video_bootanimation and rel == "product/media/bootanimation.zip":
+            make_aosp_bootanimation(source_file, target)
+        else:
+            shutil.copy2(source_file, target)
     (module_root / "module.prop").write_text(properties, encoding="utf-8")
     script = module_root / "customize.sh"
     script.write_text(customize, encoding="utf-8")
@@ -288,8 +324,9 @@ def build_static_archive(source: Path, files: list[str], work: Path, destination
         "wallpapers/: Set these JPG files through your ROM's wallpaper picker.\n"
         "audio/: Select sounds manually or place them in the corresponding user media directory.\n"
         "fonts/: Font files only; system-wide font registration depends on the target ROM.\n"
-        "boot-animations/: For custom ROM integration. The separate media module installs only\n"
-        "the normal bootanimation.zip, not the cover-screen or Ready For variants.\n",
+        "boot-animations/: Original Motorola video animations. The separate media module\n"
+        "converts bootanimation.zip to a static AOSP desc.txt animation using sol.png.\n"
+        "Cover-screen and Ready For variants are not installed by the media module.\n",
         encoding="utf-8",
     )
     write_zip_from_directory(staging, destination)
@@ -359,8 +396,11 @@ def main() -> int:
         ),
         customize_script(35, False),
         "Install in Magisk or KernelSU and reboot. Contains only alarms, notifications,\n"
-        "ringtones and the standard boot animation. UI sounds, wallpapers and fonts are\n"
-        "kept in leap-static-resources.zip to avoid unwanted system replacements.\n",
+        "ringtones and an AOSP-compatible boot animation. Motorola's MP4 boot animation\n"
+        "is converted to a static sol.png animation because generic AOSP cannot play the\n"
+        "proprietary videodesc.txt format. The original is kept in the raw resource ZIP.\n"
+        "UI sounds, wallpapers and fonts are kept there too to avoid unwanted replacements.\n",
+        convert_video_bootanimation=True,
     )
     outputs.append(media_zip)
 
@@ -397,6 +437,7 @@ def main() -> int:
         "runtime_tested": False,
         "notes": [
             "Static resources are the portable, low-risk output.",
+            "The media module converts Motorola's MP4 boot animation to a static AOSP desc.txt animation.",
             "APK metadata and archive integrity are validated, not runtime compatibility.",
             "Test modules on a backed-up AOSP test device before daily use.",
         ],

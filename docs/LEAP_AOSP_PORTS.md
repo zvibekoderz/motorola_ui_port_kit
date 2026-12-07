@@ -14,7 +14,7 @@ workflow performs build-time validation, not an on-device runtime test.
 | Artifact | Purpose | Installation |
 |---|---|---|
 | `leap-static-resources.zip` | Wallpapers, alarms, notifications, ringtones, UI sounds, fonts and all three boot animations | Extract and use the files manually; no root needed for wallpapers or user-selected sounds |
-| `leap-aosp-media-magisk.zip` | Systemless alarms, notifications, ringtones and the normal boot animation | Install as a module in Magisk or KernelSU, then reboot |
+| `leap-aosp-media-magisk.zip` | Systemless alarms, notifications, ringtones and an AOSP-compatible static boot animation | Install as a module in Magisk or KernelSU, then reboot |
 | `leap-live-wallpapers-magisk.zip` | Live-wallpaper engine, three phone wallpapers, framework dependencies, feature declarations and scoped permissions | Optional ARM64 AOSP module; Android 17 recommended |
 | `leap-launcher-nonroot.zip` | Optional compatibility-patched and signed `Launcher3QuickStep` and `LauncherConfig` APKs | Extract, install both APKs as ordinary apps and select the home app; experimental |
 | `leap-port-build-report.json` | Source, output sizes/hashes and limitations | Build provenance |
@@ -67,6 +67,12 @@ Install it in the **Magisk/KernelSU module manager**, not as a generic recovery 
 Reboot after installation. It is systemless: disabling/removing the module and rebooting
 restores the ROM's original files. The module requires SDK 35 or newer because that is
 this project's supported AOSP target range.
+
+Motorola's original `bootanimation.zip` uses `videodesc.txt` and MP4 files rather than
+AOSP's `desc.txt` image format. The media module therefore generates a static AOSP boot
+animation from Motorola's included 1224×2992 `sol.png`. The original MP4 animation is
+preserved unchanged in `leap-static-resources.zip`; restoring animated playback would
+require a target-ROM-specific video-capable boot-animation implementation or frame conversion.
 
 Wallpapers, UI sounds and fonts are excluded from this module to avoid unexpected picker,
 camera/UI sound and font-configuration changes.
