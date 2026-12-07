@@ -147,12 +147,18 @@ uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces:
 - **`leap-launcher-android13-plus-experimental.zip`**: patches both APKs to
   `minSdkVersion 33` and `targetSdkVersion 33`, then verifies those values with `aapt`.
 
+Both variants also patch only `classes.dex` to neutralize
+`ApplicationInfoCompat.setEnableOnBackInvokedCallback` and return `false` from its matching
+getter. This addresses the reported `NoSuchMethodError` without rebuilding or changing
+`classes2.dex`, resources or other APK entries. It disables that back-animation compatibility
+path but cannot prove that every other launcher feature will work on every framework.
+
 The SDK-33 package is an **installation-compatibility experiment, not a complete Android
 13 backport**. Changing the manifest cannot remove Android 14–16 API calls or framework
 resource references. It may install and then crash on Android 13–15. Use the Android 16
 variant on Android 16, install only one variant at a time, and keep another working home
-launcher available. If the experimental variant starts but crashes, collect logcat so the
-actual failing API can be addressed rather than hiding the incompatibility.
+launcher available. If either variant starts but crashes, collect logcat so the actual
+failing API can be addressed rather than hiding the incompatibility.
 
 ## Updating the source or port contents
 
