@@ -176,7 +176,8 @@ jobs:
           ApplicationInfo back-callback calls are neutralized in classes.dex, and the newer
           possible-window-metrics call uses the API-30 maximum-window-metrics fallback.
           DisplayCutout rotation returns the original cutout, including the taskbar call path.
-          Global-freeform listeners are disabled. Other incompatibilities may still remain.
+          Configuration.windowConfiguration uses DisplayMetrics/Display rotation and safe
+          defaults. Global-freeform listeners are disabled. Other incompatibilities may remain.
           EOF
           (
             cd work/output
@@ -243,7 +244,8 @@ jobs:
 
           If it crashes, collect logcat; a genuine backport requires source or DEX-level changes.
           ApplicationInfo back-callback methods are neutralized, window metrics uses the API-30
-          fallback, DisplayCutout rotation returns the original cutout, and global-freeform
+          fallback, DisplayCutout rotation returns the original cutout, Configuration's
+          hidden windowConfiguration field uses public display APIs/defaults, and global-freeform
           listeners are disabled in classes.dex.
           Do not install this variant together with the Android 16 variant.
           EOF

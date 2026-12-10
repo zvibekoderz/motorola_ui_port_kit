@@ -5,8 +5,10 @@ from pathlib import Path
 
 from patch_launcher_smali import (
     BACK_RELATIVE_CLASS,
+    CONFIG_RELATIVE_CLASS,
     CUTOUT_RELATIVE_CLASS,
     FRAMEWORK_REFERENCES,
+    SYSTEM_PROXY_RELATIVE_CLASS,
     WINDOW_RELATIVE_CLASS,
     patch_tree,
 )
@@ -70,6 +72,70 @@ CUTOUT_SAMPLE = """.class public abstract Lcom/android/launcher3/compat/DisplayC
 .end method
 """
 
+CONFIG_SAMPLE = """.class public abstract Lcom/android/launcher3/compat/ResConfigurationCompat;
+.super Ljava/lang/Object;
+
+.method public static getWcActivityType(Landroid/app/ActivityManager$RunningTaskInfo;)I
+    .locals 0
+    iget-object p0, p0, Landroid/app/ActivityManager$RunningTaskInfo;->configuration:Landroid/content/res/Configuration;
+    iget-object p0, p0, Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;
+    invoke-virtual {p0}, Landroid/app/WindowConfiguration;->getActivityType()I
+    move-result p0
+    return p0
+.end method
+
+.method public static getWcBounds(Landroid/content/res/Configuration;)Landroid/graphics/Rect;
+    .locals 0
+    iget-object p0, p0, Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;
+    invoke-virtual {p0}, Landroid/app/WindowConfiguration;->getBounds()Landroid/graphics/Rect;
+    move-result-object p0
+    return-object p0
+.end method
+
+.method public static getWcWindowingMode(Landroid/app/ActivityManager$RunningTaskInfo;)I
+    .locals 0
+    iget-object p0, p0, Landroid/app/ActivityManager$RunningTaskInfo;->configuration:Landroid/content/res/Configuration;
+    iget-object p0, p0, Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;
+    invoke-virtual {p0}, Landroid/app/WindowConfiguration;->getWindowingMode()I
+    move-result p0
+    return p0
+.end method
+
+.method public static getWindowConfiguration(Landroid/content/res/Resources;)Landroid/app/WindowConfiguration;
+    .locals 0
+    invoke-virtual {p0}, Landroid/content/res/Resources;->getConfiguration()Landroid/content/res/Configuration;
+    move-result-object p0
+    iget-object p0, p0, Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;
+    return-object p0
+.end method
+"""
+
+PROXY_SAMPLE = """.class public Lcom/android/quickstep/util/SystemWindowManagerProxy;
+.super Ljava/lang/Object;
+
+.method public getCurrentBounds(Landroid/content/Context;)Landroid/graphics/Rect;
+    .locals 0
+    invoke-virtual {p1}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+    move-result-object p0
+    invoke-static {p0}, Lcom/android/launcher3/compat/ResConfigurationCompat;->getWindowConfiguration(Landroid/content/res/Resources;)Landroid/app/WindowConfiguration;
+    move-result-object p0
+    invoke-virtual {p0}, Landroid/app/WindowConfiguration;->getMaxBounds()Landroid/graphics/Rect;
+    move-result-object p0
+    return-object p0
+.end method
+
+.method public getRotation(Landroid/content/Context;)I
+    .locals 0
+    invoke-virtual {p1}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+    move-result-object p0
+    invoke-static {p0}, Lcom/android/launcher3/compat/ResConfigurationCompat;->getWindowConfiguration(Landroid/content/res/Resources;)Landroid/app/WindowConfiguration;
+    move-result-object p0
+    invoke-virtual {p0}, Landroid/app/WindowConfiguration;->getRotation()I
+    move-result p0
+    return p0
+.end method
+"""
+
 
 class LauncherSmaliTests(unittest.TestCase):
     def test_framework_compatibility_methods_are_neutralized(self):
@@ -78,36 +144,50 @@ class LauncherSmaliTests(unittest.TestCase):
             back = root / "smali" / BACK_RELATIVE_CLASS
             window = root / "smali" / WINDOW_RELATIVE_CLASS
             cutout = root / "smali" / CUTOUT_RELATIVE_CLASS
-            back.parent.mkdir(parents=True, exist_ok=True)
-            window.parent.mkdir(parents=True, exist_ok=True)
-            cutout.parent.mkdir(parents=True, exist_ok=True)
+            config = root / "smali" / CONFIG_RELATIVE_CLASS
+            proxy = root / "smali" / SYSTEM_PROXY_RELATIVE_CLASS
+            for target in (back, window, cutout, config, proxy):
+                target.parent.mkdir(parents=True, exist_ok=True)
             back.write_text(BACK_SAMPLE, encoding="utf-8")
             window.write_text(WINDOW_SAMPLE, encoding="utf-8")
             cutout.write_text(CUTOUT_SAMPLE, encoding="utf-8")
+            config.write_text(CONFIG_SAMPLE, encoding="utf-8")
+            proxy.write_text(PROXY_SAMPLE, encoding="utf-8")
             caller = root / "smali/com/example/Caller.smali"
             caller.parent.mkdir(parents=True)
             caller.write_text(
                 "invoke-virtual {v1, v0, v2, p0, p3}, "
-                "Landroid/view/DisplayCutout;->getRotated(IIII)Landroid/view/DisplayCutout;\n",
+                "Landroid/view/DisplayCutout;->getRotated(IIII)Landroid/view/DisplayCutout;\n"
+                "iget-object p0, p0, Landroid/content/res/Configuration;"
+                "->windowConfiguration:Landroid/app/WindowConfiguration;\n",
                 encoding="utf-8",
             )
             changes = patch_tree(root)
-            self.assertEqual(len(changes), 7)
+            self.assertEqual(len(changes), 11)
             back_patched = back.read_text(encoding="utf-8")
             window_patched = window.read_text(encoding="utf-8")
             cutout_patched = cutout.read_text(encoding="utf-8")
+            config_patched = config.read_text(encoding="utf-8")
+            proxy_patched = proxy.read_text(encoding="utf-8")
             self.assertIn("const/4 v0, 0x0", back_patched)
             self.assertIn("return-void", back_patched)
             self.assertIn("isInstantApp", back_patched)
             self.assertIn("getMaximumWindowMetrics", window_patched)
             self.assertIn("Collections;->singleton", window_patched)
             self.assertIn("return-object p0", cutout_patched)
+            self.assertIn("getDefaultWindowConfiguration", config_patched)
+            self.assertIn("getDisplayMetrics", proxy_patched)
+            self.assertIn("getDefaultDisplay", proxy_patched)
             self.assertIn(
                 "invoke-static {v1, v0, v2, p0, p3}, Lcom/android/launcher3/compat/DisplayCutoutCompat;",
                 caller.read_text(encoding="utf-8"),
             )
+            all_patched = (
+                back_patched + window_patched + cutout_patched + config_patched
+                + proxy_patched + caller.read_text(encoding="utf-8")
+            )
             for reference in FRAMEWORK_REFERENCES:
-                self.assertNotIn(reference, back_patched + window_patched + cutout_patched)
+                self.assertNotIn(reference, all_patched)
 
     def test_missing_class_fails_closed(self):
         with tempfile.TemporaryDirectory() as temporary:

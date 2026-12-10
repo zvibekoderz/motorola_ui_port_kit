@@ -11,6 +11,8 @@ from pathlib import Path
 BACK_RELATIVE_CLASS = "com/android/launcher3/compat/ApplicationInfoCompat.smali"
 WINDOW_RELATIVE_CLASS = "com/android/launcher3/compat/WindowManagerCompat.smali"
 CUTOUT_RELATIVE_CLASS = "com/android/launcher3/compat/DisplayCutoutCompat.smali"
+CONFIG_RELATIVE_CLASS = "com/android/launcher3/compat/ResConfigurationCompat.smali"
+SYSTEM_PROXY_RELATIVE_CLASS = "com/android/quickstep/util/SystemWindowManagerProxy.smali"
 # Kept as an alias for callers/tests from the initial back-callback fix.
 RELATIVE_CLASS = BACK_RELATIVE_CLASS
 FRAMEWORK_REFERENCES = (
@@ -20,6 +22,7 @@ FRAMEWORK_REFERENCES = (
     "Landroid/view/DisplayCutout;->getRotated(IIII)Landroid/view/DisplayCutout;",
     "Landroid/view/WindowManager;->registerGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
     "Landroid/view/WindowManager;->unregisterGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
+    "Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;",
 )
 
 
@@ -31,6 +34,18 @@ def replace_method(source: str, signature: str, body: str) -> str:
         re.MULTILINE | re.DOTALL,
     )
     replacement = f".method public static {signature}\n{body}\n.end method"
+    updated, count = pattern.subn(replacement, source)
+    if count != 1:
+        raise RuntimeError(f"Expected exactly one smali method {signature}; found {count}")
+    return updated
+
+
+def replace_virtual_method(source: str, signature: str, body: str) -> str:
+    pattern = re.compile(
+        r"^\.method public " + re.escape(signature) + r"\n.*?^\.end method$",
+        re.MULTILINE | re.DOTALL,
+    )
+    replacement = f".method public {signature}\n{body}\n.end method"
     updated, count = pattern.subn(replacement, source)
     if count != 1:
         raise RuntimeError(f"Expected exactly one smali method {signature}; found {count}")
@@ -142,8 +157,114 @@ def patch_display_cutout(decoded: Path) -> list[str]:
     ]
 
 
+def patch_resource_configuration(decoded: Path) -> list[str]:
+    proxy_file = find_one(decoded, SYSTEM_PROXY_RELATIVE_CLASS)
+    proxy_source = proxy_file.read_text(encoding="utf-8")
+    proxy_source = replace_virtual_method(
+        proxy_source,
+        "getCurrentBounds(Landroid/content/Context;)Landroid/graphics/Rect;",
+        "    .locals 5\n\n"
+        "    new-instance v0, Landroid/graphics/Rect;\n\n"
+        "    invoke-virtual {p1}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;\n\n"
+        "    move-result-object v1\n\n"
+        "    invoke-virtual {v1}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;\n\n"
+        "    move-result-object v1\n\n"
+        "    iget v2, v1, Landroid/util/DisplayMetrics;->widthPixels:I\n\n"
+        "    iget v3, v1, Landroid/util/DisplayMetrics;->heightPixels:I\n\n"
+        "    const/4 v4, 0x0\n\n"
+        "    invoke-direct {v0, v4, v4, v2, v3}, Landroid/graphics/Rect;-><init>(IIII)V\n\n"
+        "    return-object v0",
+    )
+    proxy_source = replace_virtual_method(
+        proxy_source,
+        "getRotation(Landroid/content/Context;)I",
+        "    .locals 1\n\n"
+        "    const-class v0, Landroid/view/WindowManager;\n\n"
+        "    invoke-virtual {p1, v0}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;\n\n"
+        "    move-result-object v0\n\n"
+        "    check-cast v0, Landroid/view/WindowManager;\n\n"
+        "    invoke-interface {v0}, Landroid/view/WindowManager;->getDefaultDisplay()Landroid/view/Display;\n\n"
+        "    move-result-object v0\n\n"
+        "    invoke-virtual {v0}, Landroid/view/Display;->getRotation()I\n\n"
+        "    move-result v0\n\n"
+        "    return v0",
+    )
+    proxy_file.write_text(proxy_source, encoding="utf-8")
+
+    config_file = find_one(decoded, CONFIG_RELATIVE_CLASS)
+    source = config_file.read_text(encoding="utf-8")
+    source = replace_method(
+        source,
+        "getWindowConfiguration(Landroid/content/res/Resources;)Landroid/app/WindowConfiguration;",
+        "    .locals 0\n\n"
+        "    invoke-static {}, Lcom/android/launcher3/compat/ResConfigurationCompat;->getDefaultWindowConfiguration()Landroid/app/WindowConfiguration;\n\n"
+        "    move-result-object p0\n\n"
+        "    return-object p0",
+    )
+    source = replace_method(
+        source,
+        "getWcBounds(Landroid/content/res/Configuration;)Landroid/graphics/Rect;",
+        "    .locals 1\n\n"
+        "    new-instance v0, Landroid/graphics/Rect;\n\n"
+        "    invoke-direct {v0}, Landroid/graphics/Rect;-><init>()V\n\n"
+        "    return-object v0",
+    )
+    source = replace_method(
+        source,
+        "getWcActivityType(Landroid/app/ActivityManager$RunningTaskInfo;)I",
+        "    .locals 0\n\n"
+        "    const/4 p0, 0x1\n\n"
+        "    return p0",
+    )
+    source = replace_method(
+        source,
+        "getWcWindowingMode(Landroid/app/ActivityManager$RunningTaskInfo;)I",
+        "    .locals 0\n\n"
+        "    const/4 p0, 0x1\n\n"
+        "    return p0",
+    )
+    if ".method public static getDefaultWindowConfiguration()Landroid/app/WindowConfiguration;" not in source:
+        source += (
+            "\n.method public static getDefaultWindowConfiguration()Landroid/app/WindowConfiguration;\n"
+            "    .locals 1\n\n"
+            "    new-instance v0, Landroid/app/WindowConfiguration;\n\n"
+            "    invoke-direct {v0}, Landroid/app/WindowConfiguration;-><init>()V\n\n"
+            "    return-object v0\n"
+            ".end method\n"
+        )
+    config_file.write_text(source, encoding="utf-8")
+
+    direct_field = re.compile(
+        r"iget-object\s+(\w+),\s*\w+,\s*"
+        r"Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;"
+    )
+    rerouted = 0
+    for path in decoded.glob("smali*/**/*.smali"):
+        text = path.read_text(encoding="utf-8")
+        updated, count = direct_field.subn(
+            r"invoke-static {}, Lcom/android/launcher3/compat/ResConfigurationCompat;"
+            r"->getDefaultWindowConfiguration()Landroid/app/WindowConfiguration;\n\n"
+            r"    move-result-object \1",
+            text,
+        )
+        if count:
+            path.write_text(updated, encoding="utf-8")
+            rerouted += count
+    return [
+        "SystemWindowManagerProxy.getCurrentBounds: DisplayMetrics fallback",
+        "SystemWindowManagerProxy.getRotation: Display.getRotation fallback",
+        "ResConfigurationCompat: safe standard/fullscreen/default fallbacks",
+        f"Rerouted {rerouted} direct Configuration.windowConfiguration read(s)",
+    ]
+
+
 def patch_tree(decoded: Path) -> list[str]:
-    changes = patch_back_callbacks(decoded) + patch_window_manager(decoded) + patch_display_cutout(decoded)
+    changes = (
+        patch_back_callbacks(decoded)
+        + patch_window_manager(decoded)
+        + patch_display_cutout(decoded)
+        + patch_resource_configuration(decoded)
+    )
     remaining = []
     for path in decoded.glob("smali*/**/*.smali"):
         text = path.read_text(encoding="utf-8")

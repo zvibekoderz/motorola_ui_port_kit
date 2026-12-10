@@ -154,10 +154,12 @@ getter. This addresses the reported `NoSuchMethodError` without rebuilding or ch
 `WindowManager.getPossibleMaximumWindowMetrics()` call with a singleton set containing the
 API-30 `getMaximumWindowMetrics()` result and disables unsupported global-freeform listeners.
 The newer `DisplayCutout.getRotated()` API also falls back to returning the original cutout,
-and direct taskbar calls are rerouted through that helper. These changes address the three
-reported startup crashes while disabling only those optional back-animation/freeform and
-rotation-specific enhancements; they cannot prove that every other launcher feature will
-work on every framework.
+and direct taskbar calls are rerouted through that helper. The hidden
+`Configuration.windowConfiguration` field is also bypassed: startup bounds use
+`DisplayMetrics`, rotation uses `Display.getRotation()`, and remaining readers use safe
+standard/fullscreen/default fallbacks. These changes address the four reported startup
+crashes while disabling only those optional back-animation/freeform and rotation-specific
+enhancements; they cannot prove that every other launcher feature will work on every framework.
 
 The SDK-33 package is an **installation-compatibility experiment, not a complete Android
 13 backport**. Changing the manifest cannot remove Android 14–16 API calls or framework
