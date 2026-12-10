@@ -170,7 +170,8 @@ jobs:
           DisplayCutout rotation returns the original cutout, including the taskbar call path.
           Configuration.windowConfiguration uses DisplayMetrics/Display rotation and safe defaults.
           Status-bar height uses the public status_bar_height resource. Global-freeform listeners
-          are disabled. Recents, gestures and other Motorola-specific features can still be limited.
+          and the privileged AllApps enterprise/COPE overlay are disabled. Recents, gestures and
+          other Motorola-specific features can still be limited.
           EOF
           (
             cd work/output

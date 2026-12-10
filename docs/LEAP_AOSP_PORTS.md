@@ -143,8 +143,8 @@ uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces only
 **`leap-launcher-android16.zip`** for Android 16/SDK 36. It does not build an Android 13+
 package or patch the SDK declarations down to 33.
 
-Only `classes.dex` is changed for compatibility fixes; `classes2.dex`, resources and other
-APK entries remain unchanged. Current fixes cover:
+Compatibility fixes are applied independently to `classes.dex` and `classes2.dex`; resources
+and other APK entries remain unchanged. Current fixes cover:
 
 - unsupported `ApplicationInfo` back-callback methods;
 - `WindowManager.getPossibleMaximumWindowMetrics()` using an API-30 singleton
@@ -153,9 +153,14 @@ APK entries remain unchanged. Current fixes cover:
 - hidden `Configuration.windowConfiguration` reads using `DisplayMetrics`,
   `Display.getRotation()` and safe defaults;
 - `SystemBarUtils.getStatusBarHeight()` using the public `status_bar_height` resource with
-  a density-based fallback, including startup, back-animation and clock-layout call sites.
+  a density-based fallback, including startup, back-animation and clock-layout call sites;
+- privileged `DevicePolicyManager` managed/COPE checks and the Motorola AllApps enterprise
+  overlay, which are removed for the non-root port to prevent `SecurityException`;
+- one Motorola `invoke-polymorphic` instruction rewritten as `invokeWithArguments` so
+  `classes2.dex` can be assembled successfully with the pinned smali tool.
 
-These changes address the five reported startup crashes but are not a guarantee of every
+These changes address the reported startup crashes and the privileged overlay failure, but
+are not a guarantee of every
 Motorola feature on every Android 16 ROM. Recents, gestures, freeform and rotation-specific
 behaviour can be limited. Install only this Android 16 variant, keep another working home
 launcher available, and collect logcat if another incompatibility appears.

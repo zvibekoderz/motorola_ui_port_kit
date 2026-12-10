@@ -13,6 +13,8 @@ WINDOW_RELATIVE_CLASS = "com/android/launcher3/compat/WindowManagerCompat.smali"
 CUTOUT_RELATIVE_CLASS = "com/android/launcher3/compat/DisplayCutoutCompat.smali"
 CONFIG_RELATIVE_CLASS = "com/android/launcher3/compat/ResConfigurationCompat.smali"
 SYSTEM_PROXY_RELATIVE_CLASS = "com/android/quickstep/util/SystemWindowManagerProxy.smali"
+POLICY_RELATIVE_CLASS = "com/android/launcher3/compat/DevicePolicyManagerCompat.smali"
+ALL_APPS_RELATIVE_CLASS = "com/motorola/launcher3/allapps/overlay/AllAppsApi.smali"
 # Kept as an alias for callers/tests from the initial back-callback fix.
 RELATIVE_CLASS = BACK_RELATIVE_CLASS
 FRAMEWORK_REFERENCES = (
@@ -24,6 +26,8 @@ FRAMEWORK_REFERENCES = (
     "Landroid/view/WindowManager;->unregisterGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
     "Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;",
     "Lcom/android/internal/policy/SystemBarUtils;->getStatusBarHeight(Landroid/content/Context;)I",
+    "Landroid/app/admin/DevicePolicyManager;->isDeviceManaged()Z",
+    "Landroid/app/admin/DevicePolicyManager;->isOrganizationOwnedDeviceWithManagedProfile()Z",
 )
 
 
@@ -310,12 +314,84 @@ def patch_resource_configuration(decoded: Path) -> list[str]:
     ]
 
 
+def patch_device_policy_overlay(decoded: Path) -> list[str]:
+    policy_file = find_one(decoded, POLICY_RELATIVE_CLASS)
+    source = policy_file.read_text(encoding="utf-8")
+    for signature in (
+        "isCope(Landroid/app/admin/DevicePolicyManager;)Z",
+        "isDeviceManaged(Landroid/app/admin/DevicePolicyManager;)Z",
+        "isDeviceManagedOrCope(Landroid/app/admin/DevicePolicyManager;)Z",
+        "isDeviceManagedOrCope(Landroid/content/Context;)Z",
+    ):
+        source = replace_method(
+            source,
+            signature,
+            "    .locals 0\n\n"
+            "    # Non-root ports cannot use privileged device-management APIs.\n"
+            "    const/4 p0, 0x0\n\n"
+            "    return p0",
+        )
+    policy_file.write_text(source, encoding="utf-8")
+
+    all_apps_file = find_one(decoded, ALL_APPS_RELATIVE_CLASS)
+    source = all_apps_file.read_text(encoding="utf-8")
+    source = replace_method(
+        source,
+        "isDeviceManagedOrCope(Landroid/content/Context;)Z",
+        "    .locals 0\n\n"
+        "    const/4 p0, 0x0\n\n"
+        "    return p0",
+    )
+    source = replace_method(
+        source,
+        "loadAllAppsOverlayConfig(Landroid/content/Context;)V",
+        "    .locals 0\n\n"
+        "    # Enterprise/COPE overlay configuration is removed for the non-root port.\n"
+        "    return-void",
+    )
+    source = replace_method(
+        source,
+        "getAllAppsOverlayPkg(Landroid/content/Context;)Ljava/lang/String;",
+        "    .locals 0\n\n"
+        "    # Empty package selects no overlay without Kotlin null failures.\n"
+        "    const-string p0, \"\"\n\n"
+        "    return-object p0",
+    )
+    all_apps_file.write_text(source, encoding="utf-8")
+    return [
+        "DevicePolicyManagerCompat: device-managed/COPE checks return false",
+        "AllAppsApi: privileged overlay configuration disabled",
+        "AllAppsApi.getAllAppsOverlayPkg: empty package (overlay removed)",
+    ]
+
+
+def patch_smali_tool_quirks(decoded: Path) -> list[str]:
+    old_instruction = (
+        "invoke-polymorphic {p0, p1}, Ljava/lang/invoke/MethodHandle;->invoke([Ljava/lang/Object;)"
+        "Ljava/lang/Object;, ([Ljava/lang/Object;)Ljava/lang/Object;"
+    )
+    new_instruction = (
+        "invoke-virtual {p0, p1}, Ljava/lang/invoke/MethodHandle;->invokeWithArguments([Ljava/lang/Object;)"
+        "Ljava/lang/Object;"
+    )
+    replacements = 0
+    for path in decoded.glob("smali*/**/*.smali"):
+        text = path.read_text(encoding="utf-8")
+        count = text.count(old_instruction)
+        if count:
+            path.write_text(text.replace(old_instruction, new_instruction), encoding="utf-8")
+            replacements += count
+    return [f"Replaced {replacements} unsupported invoke-polymorphic instruction(s) for smali 3.0.10"]
+
+
 def patch_tree(decoded: Path) -> list[str]:
     changes = (
         patch_back_callbacks(decoded)
         + patch_window_manager(decoded)
         + patch_display_cutout(decoded)
         + patch_resource_configuration(decoded)
+        + patch_device_policy_overlay(decoded)
+        + patch_smali_tool_quirks(decoded)
     )
     remaining = []
     for path in decoded.glob("smali*/**/*.smali"):
