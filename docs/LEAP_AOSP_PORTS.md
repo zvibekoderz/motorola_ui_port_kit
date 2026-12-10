@@ -136,37 +136,29 @@ are configured. Otherwise it creates a throwaway CI key. With a throwaway key, a
 build may need the old test launcher uninstalled before installation. Never upload a
 private keystore as a build artifact.
 
-## Android 16 and experimental Android 13+ launcher builds
+## Android 16 non-root launcher build
 
-Use **Actions → Motorola leap launcher Android 16 and 13+ compatibility → Run workflow**
-when the Android 17 launcher reports that it cannot be installed. This separate workflow
-uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces:
+Use **Actions → Motorola leap launcher Android 16 non-root → Run workflow**. This workflow
+uses `user-16-VVL35HV-53-ST9.1-643c83-release-keys` and produces only
+**`leap-launcher-android16.zip`** for Android 16/SDK 36. It does not build an Android 13+
+package or patch the SDK declarations down to 33.
 
-- **`leap-launcher-android16.zip`**: recommended for Android 16/SDK 36. Both APKs are
-  checked to ensure their declared minimum SDK does not exceed 36.
-- **`leap-launcher-android13-plus-experimental.zip`**: patches both APKs to
-  `minSdkVersion 33` and `targetSdkVersion 33`, then verifies those values with `aapt`.
+Only `classes.dex` is changed for compatibility fixes; `classes2.dex`, resources and other
+APK entries remain unchanged. Current fixes cover:
 
-Both variants also patch only `classes.dex` to neutralize
-`ApplicationInfoCompat.setEnableOnBackInvokedCallback` and return `false` from its matching
-getter. This addresses the reported `NoSuchMethodError` without rebuilding or changing
-`classes2.dex`, resources or other APK entries. It also replaces the newer
-`WindowManager.getPossibleMaximumWindowMetrics()` call with a singleton set containing the
-API-30 `getMaximumWindowMetrics()` result and disables unsupported global-freeform listeners.
-The newer `DisplayCutout.getRotated()` API also falls back to returning the original cutout,
-and direct taskbar calls are rerouted through that helper. The hidden
-`Configuration.windowConfiguration` field is also bypassed: startup bounds use
-`DisplayMetrics`, rotation uses `Display.getRotation()`, and remaining readers use safe
-standard/fullscreen/default fallbacks. These changes address the four reported startup
-crashes while disabling only those optional back-animation/freeform and rotation-specific
-enhancements; they cannot prove that every other launcher feature will work on every framework.
+- unsupported `ApplicationInfo` back-callback methods;
+- `WindowManager.getPossibleMaximumWindowMetrics()` using an API-30 singleton
+  `getMaximumWindowMetrics()` fallback;
+- `DisplayCutout.getRotated()` returning the original cutout, including taskbar calls;
+- hidden `Configuration.windowConfiguration` reads using `DisplayMetrics`,
+  `Display.getRotation()` and safe defaults;
+- `SystemBarUtils.getStatusBarHeight()` using the public `status_bar_height` resource with
+  a density-based fallback, including startup, back-animation and clock-layout call sites.
 
-The SDK-33 package is an **installation-compatibility experiment, not a complete Android
-13 backport**. Changing the manifest cannot remove Android 14–16 API calls or framework
-resource references. It may install and then crash on Android 13–15. Use the Android 16
-variant on Android 16, install only one variant at a time, and keep another working home
-launcher available. If either variant starts but crashes, collect logcat so the actual
-failing API can be addressed rather than hiding the incompatibility.
+These changes address the five reported startup crashes but are not a guarantee of every
+Motorola feature on every Android 16 ROM. Recents, gestures, freeform and rotation-specific
+behaviour can be limited. Install only this Android 16 variant, keep another working home
+launcher available, and collect logcat if another incompatibility appears.
 
 ## Updating the source or port contents
 

@@ -134,6 +134,13 @@ PROXY_SAMPLE = """.class public Lcom/android/quickstep/util/SystemWindowManagerP
     move-result p0
     return p0
 .end method
+
+.method protected getStatusBarHeight(Landroid/content/Context;ZI)I
+    .locals 0
+    invoke-static {p1}, Lcom/android/internal/policy/SystemBarUtils;->getStatusBarHeight(Landroid/content/Context;)I
+    move-result p0
+    return p0
+.end method
 """
 
 
@@ -159,11 +166,13 @@ class LauncherSmaliTests(unittest.TestCase):
                 "invoke-virtual {v1, v0, v2, p0, p3}, "
                 "Landroid/view/DisplayCutout;->getRotated(IIII)Landroid/view/DisplayCutout;\n"
                 "iget-object p0, p0, Landroid/content/res/Configuration;"
-                "->windowConfiguration:Landroid/app/WindowConfiguration;\n",
+                "->windowConfiguration:Landroid/app/WindowConfiguration;\n"
+                "invoke-static {p1}, Lcom/android/internal/policy/SystemBarUtils;"
+                "->getStatusBarHeight(Landroid/content/Context;)I\n",
                 encoding="utf-8",
             )
             changes = patch_tree(root)
-            self.assertEqual(len(changes), 11)
+            self.assertEqual(len(changes), 12)
             back_patched = back.read_text(encoding="utf-8")
             window_patched = window.read_text(encoding="utf-8")
             cutout_patched = cutout.read_text(encoding="utf-8")
@@ -178,6 +187,8 @@ class LauncherSmaliTests(unittest.TestCase):
             self.assertIn("getDefaultWindowConfiguration", config_patched)
             self.assertIn("getDisplayMetrics", proxy_patched)
             self.assertIn("getDefaultDisplay", proxy_patched)
+            self.assertIn("status_bar_height", config_patched)
+            self.assertIn("ResConfigurationCompat;->getStatusBarHeight", proxy_patched)
             self.assertIn(
                 "invoke-static {v1, v0, v2, p0, p3}, Lcom/android/launcher3/compat/DisplayCutoutCompat;",
                 caller.read_text(encoding="utf-8"),

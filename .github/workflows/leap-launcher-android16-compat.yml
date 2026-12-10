@@ -1,13 +1,7 @@
-name: Motorola leap launcher Android 16 and 13+ compatibility
+name: Motorola leap launcher Android 16 non-root
 
 on:
   workflow_dispatch:
-    inputs:
-      include_experimental:
-        description: "Also build the experimental Android 13+ SDK-33 variant"
-        required: true
-        default: true
-        type: boolean
 
 permissions:
   contents: read
@@ -22,7 +16,6 @@ jobs:
     timeout-minutes: 45
     env:
       DUMP_BRANCH: user-16-VVL35HV-53-ST9.1-643c83-release-keys
-      INCLUDE_EXPERIMENTAL: ${{ inputs.include_experimental }}
       KS_B64: ${{ secrets.KEYSTORE_B64 }}
       KS_PASS: ${{ secrets.KS_PASS || 'android123' }}
     steps:
@@ -170,88 +163,18 @@ jobs:
           2. Install Launcher3QuickStep.apk and LauncherConfig.apk.
           3. Select Moto App Launcher in Android's default-home settings.
 
-          Do not install the Android 13+ experimental variant at the same time. Do not remove
-          your existing working home launcher until both APKs install successfully. This is a
-          non-root basic-home port; recents, gestures and Motorola-specific features can be limited.
+          Do not remove your existing working home launcher until both APKs install successfully.
+          This Android 16 non-root basic-home port has no Android 13+ compatibility package.
           ApplicationInfo back-callback calls are neutralized in classes.dex, and the newer
           possible-window-metrics call uses the API-30 maximum-window-metrics fallback.
           DisplayCutout rotation returns the original cutout, including the taskbar call path.
-          Configuration.windowConfiguration uses DisplayMetrics/Display rotation and safe
-          defaults. Global-freeform listeners are disabled. Other incompatibilities may remain.
+          Configuration.windowConfiguration uses DisplayMetrics/Display rotation and safe defaults.
+          Status-bar height uses the public status_bar_height resource. Global-freeform listeners
+          are disabled. Recents, gestures and other Motorola-specific features can still be limited.
           EOF
           (
             cd work/output
             zip -qr leap-launcher-android16.zip android-16
-          )
-
-      - name: Build experimental Android 13+ SDK-33 launcher
-        if: ${{ inputs.include_experimental }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          out=work/output/android-13-plus-experimental
-          mkdir -p "$out" work/patched/android-13-plus-experimental
-
-          build_apk() {
-            local source="$1"
-            local name="$2"
-            export MIN_SDK_OVERRIDE=33 TARGET_SDK_OVERRIDE=33
-            python3 scripts/patch_apk_manifest.py \
-              "$source" "work/patched/android-13-plus-experimental/$name.apk" "" \
-              > "$out/$name-patch-report.txt"
-            unset MIN_SDK_OVERRIDE TARGET_SDK_OVERRIDE
-            if [[ "$name" == "Launcher3QuickStep" ]]; then
-              bash scripts/patch_launcher_back_callback.sh \
-                "work/patched/android-13-plus-experimental/$name.apk" \
-                "work/patched/android-13-plus-experimental/$name-backfix.apk" \
-                "work/dex/android-13-plus-experimental" \
-                "$out/$name-backfix-report.json"
-              mv "work/patched/android-13-plus-experimental/$name-backfix.apk" \
-                "work/patched/android-13-plus-experimental/$name.apk"
-            fi
-            "$BT/zipalign" -f -p 4 \
-              "work/patched/android-13-plus-experimental/$name.apk" \
-              "work/patched/android-13-plus-experimental/$name-aligned.apk"
-            "$BT/apksigner" sign --ks work/signing/ks.jks \
-              --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
-              --out "$out/$name.apk" \
-              "work/patched/android-13-plus-experimental/$name-aligned.apk"
-            "$BT/apksigner" verify --verbose "$out/$name.apk" \
-              > "$out/$name-signature-report.txt"
-            "$BT/aapt" dump badging "$out/$name.apk" > "$out/$name-badging.txt"
-            grep -q "^sdkVersion:'33'" "$out/$name-badging.txt"
-            grep -q "^targetSdkVersion:'33'" "$out/$name-badging.txt"
-          }
-
-          build_apk \
-            work/source/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk \
-            Launcher3QuickStep
-          build_apk \
-            work/source/product/app/LauncherConfig/LauncherConfig.apk \
-            LauncherConfig
-
-          cat > "$out/INSTALL.txt" <<'EOF'
-          EXPERIMENTAL Android 13+ (SDK 33) installation-compatibility variant.
-
-          The Android 16 binary has NOT been fully backported to Android 13. Its minSdkVersion
-          and targetSdkVersion are patched to 33 so Android 13+ can attempt installation. Newer
-          Android APIs/resources may still fail at runtime. Use the Android 16 variant on SDK 36.
-
-          1. Keep another working launcher installed and make a backup.
-          2. Uninstall only previous Motorola launcher TEST builds that used another CI key.
-          3. Install Launcher3QuickStep.apk and LauncherConfig.apk.
-          4. Select Moto App Launcher as the default home app and test immediately.
-
-          If it crashes, collect logcat; a genuine backport requires source or DEX-level changes.
-          ApplicationInfo back-callback methods are neutralized, window metrics uses the API-30
-          fallback, DisplayCutout rotation returns the original cutout, Configuration's
-          hidden windowConfiguration field uses public display APIs/defaults, and global-freeform
-          listeners are disabled in classes.dex.
-          Do not install this variant together with the Android 16 variant.
-          EOF
-          (
-            cd work/output
-            zip -qr leap-launcher-android13-plus-experimental.zip android-13-plus-experimental
           )
 
       - name: Verify outputs
@@ -259,9 +182,6 @@ jobs:
         run: |
           set -euo pipefail
           unzip -tq work/output/leap-launcher-android16.zip
-          if [[ "$INCLUDE_EXPERIMENTAL" == "true" ]]; then
-            unzip -tq work/output/leap-launcher-android13-plus-experimental.zip
-          fi
           (
             cd work/output
             find . -maxdepth 1 -type f -name '*.zip' -print0 \
@@ -269,10 +189,10 @@ jobs:
           )
           find work/output -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
 
-      - name: Upload launcher compatibility packages
+      - name: Upload Android 16 non-root launcher package
         uses: actions/upload-artifact@v4
         with:
-          name: motorola-leap-launcher-android16-and-13-plus
+          name: motorola-leap-launcher-android16-nonroot
           path: work/output/
           if-no-files-found: error
           retention-days: 14

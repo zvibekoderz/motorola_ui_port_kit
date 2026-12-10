@@ -23,6 +23,7 @@ FRAMEWORK_REFERENCES = (
     "Landroid/view/WindowManager;->registerGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
     "Landroid/view/WindowManager;->unregisterGlobalFreeformListener(Landroid/app/GlobalFreeformChangeListener;)V",
     "Landroid/content/res/Configuration;->windowConfiguration:Landroid/app/WindowConfiguration;",
+    "Lcom/android/internal/policy/SystemBarUtils;->getStatusBarHeight(Landroid/content/Context;)I",
 )
 
 
@@ -42,11 +43,13 @@ def replace_method(source: str, signature: str, body: str) -> str:
 
 def replace_virtual_method(source: str, signature: str, body: str) -> str:
     pattern = re.compile(
-        r"^\.method public " + re.escape(signature) + r"\n.*?^\.end method$",
+        r"^\.method (public|protected) " + re.escape(signature) + r"\n.*?^\.end method$",
         re.MULTILINE | re.DOTALL,
     )
-    replacement = f".method public {signature}\n{body}\n.end method"
-    updated, count = pattern.subn(replacement, source)
+    updated, count = pattern.subn(
+        lambda match: f".method {match.group(1)} {signature}\n{body}\n.end method",
+        source,
+    )
     if count != 1:
         raise RuntimeError(f"Expected exactly one smali method {signature}; found {count}")
     return updated
@@ -189,6 +192,14 @@ def patch_resource_configuration(decoded: Path) -> list[str]:
         "    move-result v0\n\n"
         "    return v0",
     )
+    proxy_source = replace_virtual_method(
+        proxy_source,
+        "getStatusBarHeight(Landroid/content/Context;ZI)I",
+        "    .locals 0\n\n"
+        "    invoke-static {p1}, Lcom/android/launcher3/compat/ResConfigurationCompat;->getStatusBarHeight(Landroid/content/Context;)I\n\n"
+        "    move-result p0\n\n"
+        "    return p0",
+    )
     proxy_file.write_text(proxy_source, encoding="utf-8")
 
     config_file = find_one(decoded, CONFIG_RELATIVE_CLASS)
@@ -232,6 +243,32 @@ def patch_resource_configuration(decoded: Path) -> list[str]:
             "    return-object v0\n"
             ".end method\n"
         )
+    if ".method public static getStatusBarHeight(Landroid/content/Context;)I" not in source:
+        source += (
+            "\n.method public static getStatusBarHeight(Landroid/content/Context;)I\n"
+            "    .locals 4\n\n"
+            "    const-string v0, \"status_bar_height\"\n\n"
+            "    const-string v1, \"dimen\"\n\n"
+            "    const-string v2, \"android\"\n\n"
+            "    invoke-virtual {p0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;\n\n"
+            "    move-result-object v3\n\n"
+            "    invoke-virtual {v3, v0, v1, v2}, Landroid/content/res/Resources;->getIdentifier(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I\n\n"
+            "    move-result v0\n\n"
+            "    if-lez v0, :cond_status_bar_fallback\n\n"
+            "    invoke-virtual {v3, v0}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I\n\n"
+            "    move-result v0\n\n"
+            "    return v0\n\n"
+            "    :cond_status_bar_fallback\n"
+            "    const/16 v0, 0x18\n\n"
+            "    invoke-virtual {v3}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;\n\n"
+            "    move-result-object v3\n\n"
+            "    iget v3, v3, Landroid/util/DisplayMetrics;->density:F\n\n"
+            "    int-to-float v0, v0\n\n"
+            "    mul-float v0, v0, v3\n\n"
+            "    float-to-int v0, v0\n\n"
+            "    return v0\n"
+            ".end method\n"
+        )
     config_file.write_text(source, encoding="utf-8")
 
     direct_field = re.compile(
@@ -250,11 +287,26 @@ def patch_resource_configuration(decoded: Path) -> list[str]:
         if count:
             path.write_text(updated, encoding="utf-8")
             rerouted += count
+
+    status_bar_calls = 0
+    framework_status_bar = (
+        "Lcom/android/internal/policy/SystemBarUtils;->getStatusBarHeight(Landroid/content/Context;)I"
+    )
+    compat_status_bar = (
+        "Lcom/android/launcher3/compat/ResConfigurationCompat;->getStatusBarHeight(Landroid/content/Context;)I"
+    )
+    for path in decoded.glob("smali*/**/*.smali"):
+        text = path.read_text(encoding="utf-8")
+        count = text.count(framework_status_bar)
+        if count:
+            path.write_text(text.replace(framework_status_bar, compat_status_bar), encoding="utf-8")
+            status_bar_calls += count
     return [
         "SystemWindowManagerProxy.getCurrentBounds: DisplayMetrics fallback",
         "SystemWindowManagerProxy.getRotation: Display.getRotation fallback",
         "ResConfigurationCompat: safe standard/fullscreen/default fallbacks",
         f"Rerouted {rerouted} direct Configuration.windowConfiguration read(s)",
+        f"SystemBarUtils.getStatusBarHeight: public resource fallback for {status_bar_calls} call(s)",
     ]
 
 
